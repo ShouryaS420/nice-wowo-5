@@ -1,0 +1,25 @@
+import WorkerAppEvent from "../models/WorkerAppEvent.js";
+import WorkerAttendanceWindow from "../models/WorkerAttendanceWindow.js";
+import WorkerPriorityAlertSetting from "../models/WorkerPriorityAlertSetting.js";
+import { getWorkerPriorityAlertSettings, invalidateWorkerPriorityAlertSettingsCache } from "../services/priorityAlerts/workerPriorityAlertSettings.service.js";
+import { dispatchWorkerNotification } from "../services/notifications/workerNotificationOrchestrator.service.js";
+import { normalizeWorkerPriorityAlert } from "../services/priorityAlerts/workerPriorityAlertContract.service.js";
+import { runWorkerPriorityAlertSchedulerOnce } from "../cron/workerPriorityAlertCron.js";
+import WorkerPoolOffer from "../models/intelligence/WorkerPoolOffer.js";
+import { reconcileWorkerJobAlerts } from "../services/realtime/workerJobAlertRecovery.service.js";
+import { getSiteExitProductionDiagnostics, reconcileSiteExitRuntime } from "../services/sitePresence/workerSiteExitRecovery.service.js";
+import { getSiteExitRuntimePolicy } from "../services/sitePresence/workerSiteExitRuntime.service.js";
+export async function getSettings(req,res){ return res.json({success:true,data:await getWorkerPriorityAlertSettings({fresh:true})}); }
+export async function updateSettings(req,res){ const update={...req.body,updatedBy:req.admin?.id||null}; delete update.key; const row=await WorkerPriorityAlertSetting.findOneAndUpdate({key:"GLOBAL"},{$set:update,$setOnInsert:{key:"GLOBAL"}},{upsert:true,new:true,runValidators:true,setDefaultsOnInsert:true}).lean(); invalidateWorkerPriorityAlertSettingsCache(); return res.json({success:true,data:row}); }
+export async function runScheduler(req,res){ return res.json({success:true,data:await runWorkerPriorityAlertSchedulerOnce("admin-manual")}); }
+export async function listDiagnostics(req,res){ const limit=Math.min(200,Math.max(1,Number(req.query.limit||50))); const query={}; if(req.query.type)query.type=String(req.query.type).toUpperCase(); if(req.query.status)query.status=String(req.query.status).toUpperCase(); if(req.query.workerId)query.workerId=req.query.workerId; const rows=await WorkerAppEvent.find(query).sort({createdAt:-1}).limit(limit).lean(); return res.json({success:true,count:rows.length,data:rows}); }
+export async function getDiagnostic(req,res){ const row=await WorkerAppEvent.findOne({eventId:req.params.eventId}).lean(); if(!row)return res.status(404).json({success:false,code:"NOT_FOUND"}); return res.json({success:true,data:row}); }
+export async function manualDispatch(req,res){ const workerId=req.body?.workerId; const type=String(req.body?.type||"").toUpperCase(); if(!workerId||!type)return res.status(400).json({success:false,code:"WORKER_AND_TYPE_REQUIRED"}); const now=new Date(); const raw=normalizeWorkerPriorityAlert({eventId:req.body?.eventId||`manual:${type.toLowerCase()}:${workerId}:${Date.now()}`,type,priority:req.body?.priority||"HIGH",occurredAt:now,expiresAt:req.body?.expiresAt||new Date(now.getTime()+15*60000),data:req.body?.data||{},actions:req.body?.actions||[],metadata:{...(req.body?.metadata||{}),manual:true,adminId:req.admin?.id||""}}); const result=await dispatchWorkerNotification({io:req.app.get("io"),workerId,event:raw}); return res.json({success:true,data:{eventId:result.alert.eventId,diagnostics:result.diagnostics}}); }
+export async function overview(req,res){ const [settings,eventCounts,windowCounts]=await Promise.all([getWorkerPriorityAlertSettings(),WorkerAppEvent.aggregate([{$group:{_id:"$lastLifecycleStage",count:{$sum:1}}}]),WorkerAttendanceWindow.aggregate([{$group:{_id:"$status",count:{$sum:1}}}])]); return res.json({success:true,data:{settings,eventCounts,windowCounts,serverTime:new Date().toISOString()}}); }
+
+export async function runJobAlertRecovery(req,res){ return res.json({success:true,data:await reconcileWorkerJobAlerts()}); }
+export async function jobAlertOverview(req,res){ const [offerCounts,acceptedWithoutWindow]=await Promise.all([WorkerPoolOffer.aggregate([{$group:{_id:"$status",count:{$sum:1}}}]),WorkerPoolOffer.aggregate([{$match:{status:"ACCEPTED",executionJobId:{$ne:null}}},{$lookup:{from:"worker-attendance-windows",let:{workerId:"$workerId",jobId:"$executionJobId"},pipeline:[{$match:{$expr:{$and:[{$eq:["$workerId","$$workerId"]},{$eq:["$source","JOB"]},{$eq:["$sourceRef.executionJobId","$$jobId"]}]}}}],as:"attendanceWindows"}},{$match:{attendanceWindows:{$size:0}}},{$count:"count"}])]); return res.json({success:true,data:{offerCounts,acceptedWithoutAttendanceWindow:acceptedWithoutWindow?.[0]?.count||0,serverTime:new Date().toISOString()}}); }
+
+export async function siteExitProductionOverview(req,res){ return res.json({success:true,data:await getSiteExitProductionDiagnostics()}); }
+export async function runSiteExitRecovery(req,res){ return res.json({success:true,data:await reconcileSiteExitRuntime({limit:req.body?.limit||100})}); }
+export async function siteExitRuntimePolicy(req,res){ const p=getSiteExitRuntimePolicy(); return res.json({success:true,data:{...p,pilotWorkerIds:[...p.pilotWorkerIds],pilotSiteIds:[...p.pilotSiteIds]}}); }

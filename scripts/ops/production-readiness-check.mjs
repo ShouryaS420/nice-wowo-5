@@ -1,0 +1,10 @@
+import fs from "fs";
+const required = ["MONGODB_URI", "JWT_SECRET"];
+const warnings = [];
+const errors = [];
+for (const key of required) if (!process.env[key]) errors.push(`${key} is not configured`);
+if (process.env.NODE_ENV !== "production") warnings.push("NODE_ENV is not production");
+if (fs.existsSync("config/config.env")) warnings.push("config/config.env exists in the deployment directory; prefer platform-managed secrets");
+if (!process.env.DASHBOARD_ORIGIN) warnings.push("DASHBOARD_ORIGIN is not configured");
+console.log(JSON.stringify({ ready: errors.length === 0, errors, warnings }, null, 2));
+process.exit(errors.length ? 1 : 0);

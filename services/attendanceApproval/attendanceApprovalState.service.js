@@ -1,0 +1,36 @@
+import { ATTENDANCE_APPROVAL_STATUS } from "../../constants/attendanceApproval.js";
+
+const TRANSITIONS = Object.freeze({
+  [ATTENDANCE_APPROVAL_STATUS.SUPERVISOR_REVIEW_PENDING]: [
+    ATTENDANCE_APPROVAL_STATUS.ADMIN_REVIEW_PENDING,
+    ATTENDANCE_APPROVAL_STATUS.REJECTED,
+    ATTENDANCE_APPROVAL_STATUS.EXPIRED,
+    ATTENDANCE_APPROVAL_STATUS.CANCELLED,
+  ],
+  [ATTENDANCE_APPROVAL_STATUS.ADMIN_REVIEW_PENDING]: [
+    ATTENDANCE_APPROVAL_STATUS.APPROVED,
+    ATTENDANCE_APPROVAL_STATUS.REJECTED,
+    ATTENDANCE_APPROVAL_STATUS.EXPIRED,
+    ATTENDANCE_APPROVAL_STATUS.CANCELLED,
+  ],
+  [ATTENDANCE_APPROVAL_STATUS.APPROVED]: [
+    ATTENDANCE_APPROVAL_STATUS.CHECKED_IN,
+    ATTENDANCE_APPROVAL_STATUS.EXPIRED,
+    ATTENDANCE_APPROVAL_STATUS.CANCELLED,
+  ],
+  [ATTENDANCE_APPROVAL_STATUS.CHECKED_IN]: [ATTENDANCE_APPROVAL_STATUS.CHECKED_OUT],
+  [ATTENDANCE_APPROVAL_STATUS.CHECKED_OUT]: [ATTENDANCE_APPROVAL_STATUS.COMPLETED],
+});
+
+export function canTransitionAttendanceApproval(fromStatus, toStatus) {
+  return Boolean(TRANSITIONS[fromStatus]?.includes(toStatus));
+}
+
+export function assertAttendanceApprovalTransition(fromStatus, toStatus) {
+  if (!canTransitionAttendanceApproval(fromStatus, toStatus)) {
+    const error = new Error(`Invalid attendance approval transition: ${fromStatus} -> ${toStatus}`);
+    error.code = "INVALID_ATTENDANCE_APPROVAL_TRANSITION";
+    error.statusCode = 409;
+    throw error;
+  }
+}
